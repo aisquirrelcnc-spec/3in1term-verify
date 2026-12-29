@@ -1,0 +1,3 @@
+{"durationMs":14,"runId":"demo-run-01","status":"completed","timestamp":"2026-01-01T10:02:30.000Z","tool":"read_file"}
+{"durationMs":2,"runId":"demo-run-01","status":"approved","timestamp":"2026-01-01T10:03:00.000Z","tool":"approval_gate"}
+{"durationMs":8,"runId":"demo-run-01","status":"completed","timestamp":"2026-01-01T10:06:00.000Z","tool":"report"}

@@ -1,0 +1,34 @@
+{
+  "name": "3in1term-verify",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Offline, zero-dependency verifier for kokpit-incident-bundle/1 audit bundles.",
+  "license": "MIT",
+  "author": "aisquirrelcnc-spec (https://github.com/aisquirrelcnc-spec)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aisquirrelcnc-spec/3in1term-verify.git"
+  },
+  "homepage": "https://github.com/aisquirrelcnc-spec/3in1term-verify#readme",
+  "bugs": {
+    "url": "https://github.com/aisquirrelcnc-spec/3in1term-verify/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "3in1term-verify": "./bin/verify-bundle.mjs"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "examples",
+    "keys/public.ed25519.pem",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md"
+  ]
+}

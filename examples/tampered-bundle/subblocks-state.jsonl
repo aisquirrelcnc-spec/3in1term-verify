@@ -1,0 +1,2 @@
+{"at":1767261720000,"id":"demo-step-01","instructionSha256":"e145dfbd66d2af1a3f1f8ce0665b32a2759550c5c1e5e550ab1937e5ba654c1a","parentBlockId":"demo-run-01","state":"running","status":"active"}
+{"at":1767261960000,"id":"demo-step-01","instructionSha256":"e145dfbd66d2af1a3f1f8ce0665b32a2759550c5c1e5e550ab1937e5ba654c1a","parentBlockId":"demo-run-01","state":"completed","status":"ok"}
