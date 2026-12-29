@@ -20,7 +20,7 @@
     "3in1term-verify": "./bin/verify-bundle.mjs"
   },
   "scripts": {
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests"
   },
   "files": [
     "bin",
