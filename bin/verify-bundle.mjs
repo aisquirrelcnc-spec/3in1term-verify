@@ -241,12 +241,24 @@ export function verifyBundle(bundle, { expectHead, expectBundle, publicKey } = {
 }
 
 const USAGE = 'Usage: node verify-bundle.mjs <bundle.json|bundle-dir> [--expected-head <sha256>] [--expect-bundle <sha256>] [--pubkey <ed25519-public.pem>] [--strict] [--json]';
+const HELP = `${USAGE}
+
+Options:
+  --expected-head <sha256>  Pin the audit chain head (detects truncation/rollback)
+  --expect-bundle <sha256>  Pin manifest.bundleSha256 (detects manifest re-forgery)
+  --pubkey <pem>            Ed25519 public key to verify signature.ed25519
+  --strict                  Treat warnings as failure (exit 3)
+  --json                    Print the result as JSON
+  -h, --help                Show this help and exit 0
+
+Exit codes: 0 ok, 1 verification failed, 2 usage or load error, 3 warnings under --strict`;
 const VALUE_FLAGS = { '--expected-head': 'expectHead', '--expect-head': 'expectHead', '--expect-bundle': 'expectBundle', '--pubkey': 'pubkey' };
 function parseArgs(argv) {
   const options = {}; let target = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--json') options.json = true;
+    if (arg === '--help' || arg === '-h') return { help: true };
+    else if (arg === '--json') options.json = true;
     else if (arg === '--strict') options.strict = true;
     else if (arg in VALUE_FLAGS) {
       const value = argv[++i];
@@ -266,6 +278,7 @@ function parseArgs(argv) {
 
 export function main(argv = process.argv.slice(2), { log = console.log, error = console.error } = {}) {
   const parsed = parseArgs(argv);
+  if (parsed.help) { log(HELP); return 0; }
   if (parsed.usageError) { error(parsed.usageError); error(USAGE); return 2; }
   const { options, target } = parsed;
   let publicKey;

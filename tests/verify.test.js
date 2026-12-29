@@ -21,6 +21,15 @@ const goldenBundleSha = JSON.parse(fs.readFileSync(path.join(goldenDir, 'manifes
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' });
 
+test('--help and -h print usage and exit 0', () => {
+  for (const flag of ['--help', '-h']) {
+    const result = run(flag);
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /Usage:/);
+    assert.equal(result.stderr, '');
+  }
+});
+
 function withTempDir(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), '3in1term-verify-'));
   try {

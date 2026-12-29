@@ -26,6 +26,8 @@ node bin/verify-bundle.mjs examples/tampered-bundle --strict
 
 On PowerShell, replace `$(cat file)` with `(Get-Content file -Raw).Trim()`.
 
+Run `node bin/verify-bundle.mjs --help` (or `-h`) to print the usage, options and exit codes.
+
 ## Threat model
 
 **Detected:**
