@@ -17,7 +17,7 @@
     "node": ">=20"
   },
   "bin": {
-    "3in1term-verify": "./bin/verify-bundle.mjs"
+    "3in1term-verify": "bin/verify-bundle.mjs"
   },
   "scripts": {
     "test": "node --test",
