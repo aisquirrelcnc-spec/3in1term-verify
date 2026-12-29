@@ -20,7 +20,8 @@
     "3in1term-verify": "./bin/verify-bundle.mjs"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "prepublishOnly": "npm test"
   },
   "files": [
     "bin",
@@ -30,5 +31,15 @@
     "README.md",
     "LICENSE",
     "SECURITY.md"
+  ],
+  "keywords": [
+    "ai-agents",
+    "audit-log",
+    "ed25519",
+    "hash-chain",
+    "tamper-evident",
+    "verifier",
+    "zero-dependencies",
+    "security"
   ]
 }
