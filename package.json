@@ -28,6 +28,7 @@
     "lib",
     "examples",
     "keys/public.ed25519.pem",
+    "scripts/make-golden-bundle.mjs",
     "README.md",
     "LICENSE",
     "SECURITY.md"

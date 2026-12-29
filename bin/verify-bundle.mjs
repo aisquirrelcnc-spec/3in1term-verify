@@ -29,12 +29,11 @@ export function loadBundle(target) {
     const bundle = readJson(target);
     if (isObject(bundle)) {
       const extra = Object.keys(bundle).filter(key => !FILE_BUNDLE_KEYS.includes(key));
-      if (extra.length) Object.defineProperty(bundle, 'extraFiles', { value: extra, enumerable: false });
+      if (extra.length) Object.defineProperty(bundle, 'extraFiles', { value: extra, enumerable: false, configurable: true });
     }
     return bundle;
   }
   const manifestFile = path.join(target, MANIFEST_FILE);
-  const manifestBytes = fs.readFileSync(manifestFile);
   const manifest = readJson(manifestFile);
   const artifacts = {};
   for (const name of ARTIFACTS) {
@@ -46,7 +45,7 @@ export function loadBundle(target) {
     .filter(name => name !== MANIFEST_FILE && name !== SIGNATURE_FILE && !declared.includes(name) && !ARTIFACTS.includes(name)).sort();
   const signatureFile = path.join(target, SIGNATURE_FILE);
   const signature = fs.existsSync(signatureFile) ? fs.readFileSync(signatureFile, 'utf8') : undefined;
-  return { format: manifest?.format, manifest, artifacts, signature, manifestBytes, extraFiles };
+  return { format: manifest?.format, manifest, artifacts, signature, extraFiles };
 }
 
 function parseArtifact(name, text, failures) {
@@ -70,6 +69,7 @@ function checkSignature(bundle, manifest, publicKey, summary, fail, warn) {
   if (bundle.signature === undefined || bundle.signature === null) {
     summary.signature = 'absent';
     if (publicKey) fail('SIGNATURE_MISSING', `--pubkey was given but the bundle carries no ${SIGNATURE_FILE}`);
+    else warn('SIGNATURE_ABSENT', `bundle carries no ${SIGNATURE_FILE}; signer identity is not attested`);
     return;
   }
   if (!publicKey) {
@@ -79,11 +79,11 @@ function checkSignature(bundle, manifest, publicKey, summary, fail, warn) {
   }
   const text = typeof bundle.signature === 'string' ? bundle.signature.trim() : '';
   const raw = /^[A-Za-z0-9+/]+={0,2}$/.test(text) ? Buffer.from(text, 'base64') : null;
-  const message = Buffer.isBuffer(bundle.manifestBytes) ? bundle.manifestBytes : Buffer.from(`${canonicalJson(manifest)}\n`, 'utf8');
+  const message = Buffer.from(`${canonicalJson(manifest)}\n`, 'utf8');
   let valid = false;
   try { valid = raw !== null && raw.length === 64 && crypto.verify(null, message, publicKey, raw); } catch { valid = false; }
   summary.signature = valid ? 'valid' : 'invalid';
-  if (!valid) fail('SIGNATURE_INVALID', `${SIGNATURE_FILE} does not verify against --pubkey over the manifest bytes`);
+  if (!valid) fail('SIGNATURE_INVALID', `${SIGNATURE_FILE} does not verify against --pubkey over the canonical manifest`);
 }
 
 export function verifyBundle(bundle, { expectHead, expectBundle, publicKey } = {}) {
@@ -97,21 +97,27 @@ export function verifyBundle(bundle, { expectHead, expectBundle, publicKey } = {
     fail('STRUCTURE', 'bundle must be an object with "manifest" and "artifacts" objects'); return done();
   }
   const { manifest, artifacts } = bundle;
-  summary.bundleSha256 = manifest.bundleSha256 ?? null;
+  summary.bundleSha256 = typeof manifest.bundleSha256 === 'string' ? manifest.bundleSha256 : null;
   for (const [name, text] of Object.entries(artifacts)) {
     if (typeof text !== 'string') { fail('STRUCTURE', `artifact ${name} must be a string`); return done(); }
   }
   checkSignature(bundle, manifest, publicKey, summary, fail, warn);
   for (const name of Array.isArray(bundle.extraFiles) ? bundle.extraFiles : [])
     warn('EXTRA_FILE', `${name} is in the bundle but not listed in manifest.json (only manifest.json, ${SIGNATURE_FILE} and declared artifacts are expected)`);
-  if (!expectHead) warn('NO_HEAD_ANCHOR', 'no --expected-head given: truncation of the end of the audit chain is not detectable without an external head anchor');
+  if (!expectHead && !expectBundle)
+    warn('NO_HEAD_ANCHOR', 'no --expected-head (or --expect-bundle) given: truncation or rollback of the audit chain is not detectable without an external anchor');
+  if (!expectBundle && !publicKey)
+    warn('NO_BUNDLE_ANCHOR', 'no --expect-bundle (or --pubkey) given: manifest metadata and non-audit artifacts are not pinned against re-forgery');
   if (bundle.format !== FORMAT || manifest.format !== FORMAT) fail('FORMAT', `expected format ${FORMAT}, got bundle=${bundle.format} manifest=${manifest.format}`);
   const { bundleSha256, ...manifestBody } = manifest;
   const actualBundle = sha256(canonicalJson(manifestBody));
   if (actualBundle !== bundleSha256) fail('BUNDLE_SHA256', `manifest.bundleSha256 expected ${bundleSha256}, recomputed ${actualBundle}`);
   if (expectBundle && expectBundle !== bundleSha256) fail('BUNDLE_EXPECTED_MISMATCH', `--expect-bundle ${expectBundle} differs from manifest.bundleSha256 ${bundleSha256}`);
   const declared = isObject(manifest.artifacts) ? manifest.artifacts : {};
-  for (const name of Object.keys(declared)) if (!(name in artifacts)) fail('MISSING_ARTIFACT', `${name} is listed in the manifest but not present`);
+  for (const name of Object.keys(declared)) {
+    if (!ARTIFACTS.includes(name)) fail('UNSUPPORTED_ARTIFACT', `${name} is listed in the manifest but is not an allowed artifact name`);
+    else if (!(name in artifacts)) fail('MISSING_ARTIFACT', `${name} is listed in the manifest but not present`);
+  }
   for (const name of Object.keys(artifacts)) {
     if (!ARTIFACTS.includes(name)) fail('EXTRA_ARTIFACT', `${name} is not an allowed artifact name`);
     else if (!(name in declared)) fail('EXTRA_ARTIFACT', `${name} is present but not listed in the manifest`);
@@ -149,6 +155,12 @@ export function verifyBundle(bundle, { expectHead, expectBundle, publicKey } = {
     }
     const first = audit[0], last = audit.at(-1);
     if (first && first.prevHash !== meta.anchorPrevHash) fail('ANCHOR_MISMATCH', `first audit entry prevHash ${first.prevHash}, manifest anchorPrevHash ${meta.anchorPrevHash}`);
+    if (first && meta.anchorPrevHash === GENESIS_HASH && first.seq !== 1)
+      fail('GENESIS_SEQ_MISMATCH', `manifest.audit.anchorPrevHash is genesis but first audit entry has seq ${first.seq} (expected 1)`);
+    for (const seg of segments) {
+      if (seg?.anchorPrevHash === GENESIS_HASH && seg?.firstSeq !== 1)
+        fail('GENESIS_SEQ_MISMATCH', `manifest.audit.segments declares genesis anchor with firstSeq ${seg.firstSeq} (expected 1)`);
+    }
     for (const [field, actual] of [['count', audit.length], ['firstSeq', first?.seq ?? null], ['lastSeq', last?.seq ?? null]])
       if (meta[field] !== actual) fail('AUDIT_META', `manifest.audit.${field} expected ${meta[field]}, actual ${actual}`);
     const head = last?.hash ?? null;
@@ -159,14 +171,35 @@ export function verifyBundle(bundle, { expectHead, expectBundle, publicKey } = {
       warn('ANCHOR_NOT_GENESIS', `slice starts mid-chain (anchor ${short(meta.anchorPrevHash)}); earlier entries are not part of this bundle`);
   }
   const filter = isObject(manifest.filter) ? manifest.filter : {};
-  const fromMs = filter.from ? Date.parse(filter.from) : null, toMs = filter.to ? Date.parse(filter.to) : null;
-  if (fromMs !== null || toMs !== null) {
-    const outside = ms => !Number.isFinite(ms) || (fromMs !== null && ms < fromMs) || (toMs !== null && ms > toMs);
+  const hasFrom = filter.from !== null && filter.from !== undefined;
+  const hasTo = filter.to !== null && filter.to !== undefined;
+  const fromMs = hasFrom ? Date.parse(filter.from) : null;
+  const toMs = hasTo ? Date.parse(filter.to) : null;
+  if (hasFrom && !Number.isFinite(fromMs)) fail('FILTER_WINDOW', `manifest.filter.from is not a valid timestamp: ${filter.from}`);
+  if (hasTo && !Number.isFinite(toMs)) fail('FILTER_WINDOW', `manifest.filter.to is not a valid timestamp: ${filter.to}`);
+  if ((hasFrom && Number.isFinite(fromMs)) || (hasTo && Number.isFinite(toMs))) {
+    const outside = ms => !Number.isFinite(ms) || (fromMs !== null && Number.isFinite(fromMs) && ms < fromMs) || (toMs !== null && Number.isFinite(toMs) && ms > toMs);
     const check = (name, list, time) => { for (const { record, line } of list) if (outside(time(record))) fail('FILTER_WINDOW', `${name} line ${line}: time ${time(record)} is outside [${filter.from ?? '-'}, ${filter.to ?? '-'}]`); };
     check('audit-log.jsonl', rows('audit-log.jsonl'), r => Date.parse(r.ts));
     check('traces.jsonl', traces, r => Date.parse(r.timestamp));
     check('subblocks-state.jsonl', subblocks, r => Number(r.at));
     check('approvals.jsonl', approvals, r => Number(r.decidedAt));
+  }
+  if (typeof filter.block === 'string' && filter.block.length > 0) {
+    if (Array.isArray(manifest.blockIds)) {
+      if (!manifest.blockIds.includes(filter.block))
+        fail('FILTER_BLOCK', `manifest.filter.block "${filter.block}" is not listed in manifest.blockIds`);
+    } else {
+      const blockSet = new Set([filter.block]);
+      const checkBlock = (name, list, belongs) => {
+        for (const { record, line } of list)
+          if (!belongs(record)) fail('FILTER_BLOCK', `${name} line ${line}: record does not belong to filtered block "${filter.block}"`);
+      };
+      checkBlock('audit-log.jsonl', rows('audit-log.jsonl'), r => AUDIT_BLOCK_FIELDS.some(field => blockSet.has(r.data?.[field])));
+      checkBlock('traces.jsonl', traces, r => blockSet.has(r.blockId) || blockSet.has(r.subblockId));
+      checkBlock('subblocks-state.jsonl', subblocks, r => blockSet.has(r.id) || blockSet.has(r.parentBlockId));
+      checkBlock('approvals.jsonl', approvals, r => blockSet.has(r.blockId));
+    }
   }
   if (Array.isArray(manifest.blockIds)) {
     const set = new Set(manifest.blockIds);

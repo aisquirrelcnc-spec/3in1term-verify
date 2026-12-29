@@ -27,43 +27,121 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: CLI smoke test
+      - name: CLI smoke test (directory, JSON bundle, and generator)
         shell: bash
         run: |
           node -e '
           const { spawnSync } = require("node:child_process");
-          const { readFileSync } = require("node:fs");
+          const fs = require("node:fs");
+          const os = require("node:os");
+          const path = require("node:path");
 
-          const head = readFileSync("examples/expected-head.txt", "utf8").trim();
+          const head = fs.readFileSync("examples/expected-head.txt", "utf8").trim();
           const cli = "bin/verify-bundle.mjs";
-          const cases = [
-            {
-              name: "golden bundle, strict, pubkey + expected head",
-              args: ["examples/golden-bundle", "--strict", "--pubkey", "./keys/public.ed25519.pem", "--expected-head", head],
-              expected: 0,
-            },
-            {
-              name: "golden bundle, strict, no pubkey / expected head",
-              args: ["examples/golden-bundle", "--strict"],
-              expected: 3,
-            },
-            {
-              name: "tampered bundle, strict",
-              args: ["examples/tampered-bundle", "--strict"],
-              expected: 1,
-            },
-          ];
-
-          let failed = false;
-          for (const c of cases) {
-            const r = spawnSync(process.execPath, [cli, ...c.args], { encoding: "utf8" });
-            const ok = r.status === c.expected;
-            console.log((ok ? "PASS" : "FAIL") + " " + c.name + " (exit " + r.status + ", expected " + c.expected + ")");
-            if (!ok) {
-              failed = true;
-              console.log(r.stdout);
-              console.log(r.stderr);
+          const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "3in1term-ci-"));
+          try {
+            const manifest = JSON.parse(fs.readFileSync("examples/golden-bundle/manifest.json", "utf8"));
+            const artifacts = {};
+            for (const name of Object.keys(manifest.artifacts)) {
+              artifacts[name] = fs.readFileSync(path.join("examples/golden-bundle", name), "utf8");
             }
+            const jsonBundle = path.join(tmp, "golden.json");
+            fs.writeFileSync(jsonBundle, JSON.stringify({
+              format: manifest.format,
+              manifest,
+              artifacts,
+              signature: fs.readFileSync("examples/golden-bundle/signature.ed25519", "utf8").trim(),
+            }));
+
+            const cases = [
+              {
+                name: "golden dir, strict, pubkey + expected head",
+                args: ["examples/golden-bundle", "--strict", "--pubkey", "./keys/public.ed25519.pem", "--expected-head", head],
+                expected: 0,
+                stdoutMatch: /CHAIN OK/,
+              },
+              {
+                name: "golden JSON file, strict, pubkey + expected head",
+                args: [jsonBundle, "--strict", "--pubkey", "./keys/public.ed25519.pem", "--expected-head", head],
+                expected: 0,
+                stdoutMatch: /CHAIN OK/,
+              },
+              {
+                name: "golden dir, strict, no pubkey / expected head",
+                args: ["examples/golden-bundle", "--strict"],
+                expected: 3,
+                stdoutMatch: /NO_HEAD_ANCHOR/,
+              },
+              {
+                name: "tampered dir, strict",
+                args: ["examples/tampered-bundle", "--strict"],
+                expected: 1,
+                stderrMatch: /MISMATCH/,
+              },
+            ];
+
+            let failed = false;
+            for (const c of cases) {
+              const r = spawnSync(process.execPath, [cli, ...c.args], { encoding: "utf8" });
+              const ok = r.status === c.expected
+                && (!c.stdoutMatch || c.stdoutMatch.test(r.stdout))
+                && (!c.stderrMatch || c.stderrMatch.test(r.stderr));
+              console.log((ok ? "PASS" : "FAIL") + " " + c.name + " (exit " + r.status + ", expected " + c.expected + ")");
+              if (!ok) {
+                failed = true;
+                console.log(r.stdout);
+                console.log(r.stderr);
+              }
+            }
+
+            const genOut = path.join(tmp, "gen");
+            const gen = spawnSync(process.execPath, ["scripts/make-golden-bundle.mjs", "--out", genOut], { encoding: "utf8" });
+            if (gen.status !== 0) {
+              failed = true;
+              console.log("FAIL generator", gen.stdout, gen.stderr);
+            } else {
+              const genHead = fs.readFileSync(path.join(genOut, "examples/expected-head.txt"), "utf8").trim();
+              const verifyGen = spawnSync(process.execPath, [
+                cli,
+                path.join(genOut, "examples/golden-bundle"),
+                "--strict",
+                "--pubkey", path.join(genOut, "keys/public.ed25519.pem"),
+                "--expected-head", genHead,
+              ], { encoding: "utf8" });
+              const okGen = verifyGen.status === 0 && /CHAIN OK/.test(verifyGen.stdout);
+              console.log((okGen ? "PASS" : "FAIL") + " regenerated golden bundle (exit " + verifyGen.status + ")");
+              if (!okGen) {
+                failed = true;
+                console.log(verifyGen.stdout, verifyGen.stderr);
+              }
+            }
+
+            process.exit(failed ? 1 : 0);
+          } finally {
+            fs.rmSync(tmp, { recursive: true, force: true });
           }
-          process.exit(failed ? 1 : 0);
+          '
+
+      - name: Verify npm pack contents
+        shell: bash
+        run: |
+          npm pack --dry-run --json | node -e '
+          const fs = require("node:fs");
+          const [pkg] = JSON.parse(fs.readFileSync(0, "utf8"));
+          const paths = new Set(pkg.files.map(f => f.path));
+          const required = [
+            "bin/verify-bundle.mjs",
+            "keys/public.ed25519.pem",
+            "scripts/make-golden-bundle.mjs",
+            "README.md",
+            "LICENSE",
+            "SECURITY.md",
+          ];
+          const missing = required.filter(p => !paths.has(p));
+          const forbidden = [...paths].filter(p => p.startsWith("tests/") || /private/i.test(p));
+          if (missing.length || forbidden.length) {
+            console.error("Missing:", missing, "Forbidden:", forbidden);
+            process.exit(1);
+          }
+          console.log("PASS npm pack contents (" + paths.size + " files)");
           '
